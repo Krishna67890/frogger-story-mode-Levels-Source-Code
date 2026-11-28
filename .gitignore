@@ -1,0 +1,22 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Local installer/extracted assets
+ziva_installer/
+
+addons/ziva_agent/
+
+# Dependencies
+node_modules/
+
+# Build outputs
+build/
+.gradle/
+dist/
+
+# IDE files
+.idea/
+
+# Local machine configuration
+local.properties

@@ -1,0 +1,15 @@
+art assets: roguelike modern city by Kenney - https://kenney.nl/assets/roguelike-modern-city (CC0)
+fonts: 
+better vcr by artdzyk - https://www.dafont.com/better-vcr.font (Free for personal use - verify commercial license before publishing)
+crackman by typomodernic fonts - https://www.dafont.com/crackman.font (Verify commercial license before publishing)
+
+AUDIO - ROYALTY-FREE REQUIREMENT:
+The previous soundtrack ("city on speed" by Section 31) was REMOVED because it is not
+licensed for commercial use. To add game music, place a royalty-free / CC0 / public-domain
+or commercially-licensed looping track at:  res://audio/music.ogg
+The game will automatically load and seamlessly loop it. Recommended free sources:
+- OpenGameArt.org (filter by CC0)
+- freesound.org (filter by CC0 / CC-BY with attribution)
+- incompetech.com (Kevin MacLeod, CC-BY with attribution)
+- Pixabay Music (royalty-free)
+The audio manager fades music in on gameplay and fades it out when returning to the menu.font
