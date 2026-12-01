@@ -1,5 +1,19 @@
 apply plugin: 'com.android.application'
 
+def possibleFiles = [
+    rootProject.file('keystore.properties'),
+    new File('keystore.properties'),
+    new File('../keystore.properties'),
+    new File('android/keystore.properties'),
+    new File('D:/KRISHNA/Android studio/AndroidKeys/Android keystore/Frogger/Froggerupdatepassword/keystore.properties'),
+    new File('D:/KRISHNA/Android studio/AndroidKeys/Android keystore/Frogger/keystore.properties')
+]
+def keystorePropertiesFile = possibleFiles.find { it != null && it.exists() }
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile != null && keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace = "com.krishna.frogger"
     compileSdk 37
@@ -20,18 +34,55 @@ android {
 
     signingConfigs {
         release {
-            storeFile file('D:/KRISHNA/Android studio/AndroidKeys/Android keystore/Frogger/frogger.jks')
-            storePassword '12ashapura12'
-            keyAlias 'frogger'
-            keyPassword '12ashapura12'
+            if (keystoreProperties.containsKey('storeFile')) {
+                def sf = keystoreProperties['storeFile'].toString().replace('\\\\', '\\')
+                storeFile new File(sf)
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
         }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            def hasStoreFile = keystoreProperties.containsKey('storeFile')
+            def storeFilePath = hasStoreFile ? keystoreProperties['storeFile'].toString().replace('\\\\', '\\') : ''
+            def storeFileExists = hasStoreFile && new File(storeFilePath).exists()
+            def hasPassword = keystoreProperties.containsKey('storePassword') && !keystoreProperties['storePassword'].toString().isEmpty()
+
+            if (storeFileExists && hasPassword) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+                def isReleaseBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') || it.toLowerCase().contains('bundle') }
+                if (isReleaseBuild) {
+                    throw new GradleException("Release keystore properties not found, file doesn't exist, or passwords are empty in keystore.properties!")
+                } else {
+                    logger.warn("WARNING: keystore.properties incomplete or passwords empty. Release build config disabled for non-release tasks.")
+                }
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == 'bundleRelease' }.configureEach {
+    doLast {
+        def outputDir = file("D:/KRISHNA/Android studio/AndroidKeys/Android aabs/Frogger")
+        outputDir.mkdirs()
+        def bundleFile = file("build/outputs/bundle/release/app-release.aab")
+        if (bundleFile.exists()) {
+            copy {
+                from bundleFile
+                into outputDir
+                rename { "Frogger-Advanced-Release.aab" }
+            }
+            logger.lifecycle("SUCCESS: Copied release AAB to " + new File(outputDir, "Frogger-Advanced-Release.aab").absolutePath)
         }
     }
 }

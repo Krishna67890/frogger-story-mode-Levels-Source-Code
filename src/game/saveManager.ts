@@ -100,6 +100,8 @@ const DEFAULT_SAVE: SaveData = {
 
   achievements: {},
   mission_best: {},
+  rescued_animals: {},
+  viewed_intro: false,
   continue_save: null,
   controls: {},
 };

@@ -1,22 +1,51 @@
-# Godot 4+ specific ignores
-.godot/
-# /android/
+# Android Signing Keys
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 
-# Local installer/extracted assets
-ziva_installer/
+# Signing Configuration
+keystore.properties
+key.properties
+signing.properties
+release-signing.properties
 
-addons/ziva_agent/
+# Environment Variables
+.env
+.env.*
+!.env.example
 
-# Dependencies
-node_modules/
+# Private Credentials
+secrets/
+credentials/
+private/
+*.credentials
+*secret*
+*password*
 
-# Build outputs
-build/
+# Android Build Files
 .gradle/
-dist/
-
-# IDE files
-.idea/
-
-# Local machine configuration
+**/build/
 local.properties
+
+# IDE Files
+.idea/
+*.iml
+
+# Generated Files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Temporary Files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Dependencies & Node
+node_modules/
+dist/

@@ -9,7 +9,10 @@ export type ScreenName =
   | 'achievements'
   | 'how_to_play'
   | 'credits'
-  | 'about';
+  | 'about'
+  | 'adventure_map'
+  | 'animal_rescue'
+  | 'story_game';
 
 export type GameState =
   | 'MENU'
@@ -328,6 +331,8 @@ export interface SaveData {
   // Meta
   achievements: Record<string, boolean>;
   mission_best: Record<string, number>;
+  rescued_animals: Record<string, boolean>;
+  viewed_intro: boolean;
   continue_save: RunState | null;
   controls: Partial<Record<BindableAction, string>>;
 }

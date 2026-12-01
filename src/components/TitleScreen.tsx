@@ -299,18 +299,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="flex flex-col items-center gap-1.5">
           {/* Primary Main Actions */}
           <MenuButton
-            label={`PLAY (LV ${save.unlocked_level})`}
+            label="🎮 CLASSIC MODE"
             color="bg-[#4dff99] hover:bg-[#70ffad] border-[#8cffbf]"
             onClick={() => handleClick(onPlayNext)}
             heightClass="h-8.5 sm:h-9.5"
-            textClass="text-xs sm:text-sm"
+            textClass="text-xs sm:text-sm font-black"
           />
           <MenuButton
-            label={`LEVEL SELECT (${TOTAL_LEVELS})`}
+            label="📖 STORY MODE: LOST KINGDOM"
+            color="bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 border-emerald-200 text-slate-950 font-black"
+            onClick={() => handleClick(() => onNavigate('adventure_map'))}
+            heightClass="h-9 sm:h-10"
+            textClass="text-xs sm:text-sm font-black"
+          />
+          <MenuButton
+            label={`CLASSIC LEVEL SELECT (${TOTAL_LEVELS})`}
             color="bg-[#4dd9ff] hover:bg-[#7ae3ff] border-[#99ebff]"
             onClick={() => handleClick(() => onNavigate('level_select'))}
             heightClass="h-8.5 sm:h-9.5"
-            textClass="text-xs sm:text-sm"
+            textClass="text-[10px] sm:text-xs"
           />
 
           {/* 2-Column Secondary Grid for Compact Fitting */}

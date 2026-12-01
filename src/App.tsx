@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AboutScreen } from './components/AboutScreen';
 import { AchievementsScreen } from './components/AchievementsScreen';
+import { AdventureMapScreen } from './components/AdventureMapScreen';
+import { AnimalRescueScreen } from './components/AnimalRescueScreen';
 import { CreditsScreen } from './components/CreditsScreen';
 import { GameScreen } from './components/GameScreen';
 import { HowToPlayScreen } from './components/HowToPlayScreen';
@@ -9,6 +11,7 @@ import { MissionsScreen } from './components/MissionsScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { ShopScreen } from './components/ShopScreen';
 import { SplashScreen } from './components/SplashScreen';
+import { StoryGameScreen } from './components/StoryGameScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { adManager } from './game/adManager';
 import { saveManager } from './game/saveManager';
@@ -68,6 +71,41 @@ export const App: React.FC = () => {
           }}
         />
       )}
+      {screen === 'adventure_map' && (
+        <AdventureMapScreen
+          onSelectLevel={(lvlId) => {
+            setSelectedLevelId(lvlId);
+            setScreen('story_game');
+          }}
+          onOpenAnimalRescue={() => setScreen('animal_rescue')}
+          onBack={() => setScreen('title')}
+        />
+      )}
+      {screen === 'story_game' && (
+        <StoryGameScreen
+          missionId={selectedLevelId}
+          onExitToMap={() => setScreen('adventure_map')}
+          onMissionComplete={(mId, stars, gems) => {
+            saveManager.recordLevelComplete(mId, {
+              stars,
+              bestTime: 30,
+              bestScore: gems * 100,
+              collectedCoins: [],
+              specialCoinsCollected: [],
+              flawless: false,
+              firstClearClaimed: true,
+            });
+            const nextUnlocked = Math.min(50, mId + 1);
+            if (nextUnlocked > saveManager.getData().unlocked_level) {
+              saveManager.unlockLevel(nextUnlocked);
+            }
+            setScreen('adventure_map');
+          }}
+        />
+      )}
+      {screen === 'animal_rescue' && (
+        <AnimalRescueScreen onBack={() => setScreen('adventure_map')} />
+      )}
       {screen === 'level_select' && (
         <LevelSelectScreen
           onSelectLevel={(lvlId) => {
@@ -119,7 +157,7 @@ export const App: React.FC = () => {
         <AchievementsScreen onBack={() => setScreen('title')} />
       )}
       {screen === 'how_to_play' && (
-        <HowToPlayScreen onBack={() => setScreen('title')} />
+        <HowTplayScreen onBack={() => setScreen('title')} />
       )}
       {screen === 'credits' && (
         <CreditsScreen onBack={() => setScreen('title')} />
