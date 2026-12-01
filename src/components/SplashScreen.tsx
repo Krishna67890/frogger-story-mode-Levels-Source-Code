@@ -75,7 +75,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onDone }) => {
   }, []);
 
   return (
-    <div className="relative w-full h-full bg-[#050817] flex items-center justify-center overflow-hidden">
+    <div className="relative w-full h-full bg-[#050817] flex items-center justify-center overflow-hidden px-4 safe-area-root">
       <canvas
         ref={canvasRef}
         width={1280}
@@ -113,7 +113,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onDone }) => {
         </div>
       </div>
 
-      <p className="absolute bottom-8 inset-x-0 text-center font-ui text-sm text-white/35">
+      <p
+        className="absolute inset-x-0 text-center font-ui text-xs sm:text-sm text-white/35"
+        style={{ bottom: 'calc(1.5rem + var(--sai-bottom))' }}
+      >
         Press any key or click to skip
       </p>
 

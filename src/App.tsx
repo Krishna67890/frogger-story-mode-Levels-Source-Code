@@ -14,6 +14,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { StoryGameScreen } from './components/StoryGameScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { adManager } from './game/adManager';
+import { audioManager } from './game/audioManager';
 import { saveManager } from './game/saveManager';
 import type { ScreenName } from './game/types';
 
@@ -23,6 +24,9 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<'Graphics' | 'Controls'>('Graphics');
   const [selectedLevelId, setSelectedLevelId] = useState<number>(
     () => saveManager.getData().unlocked_level
+  );
+  const [selectedStoryMissionId, setSelectedStoryMissionId] = useState<number>(
+    () => saveManager.getData().story_unlocked_mission || 1
   );
   const [accessibility, setAccessibility] = useState(() => {
     const d = saveManager.getData();
@@ -34,6 +38,7 @@ export const App: React.FC = () => {
   });
 
   useEffect(() => {
+    audioManager.initLifecycle();
     adManager.init();
     return saveManager.subscribe(() => {
       const d = saveManager.getData();
@@ -47,7 +52,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className="w-full h-[100dvh] overflow-hidden bg-[#050817] safe-area-root"
+      className="w-full h-[100dvh] overflow-hidden bg-[#050817]"
       style={{
         filter: `brightness(${accessibility.brightness})${
           accessibility.highContrast ? ' contrast(1.25)' : ''
@@ -73,8 +78,8 @@ export const App: React.FC = () => {
       )}
       {screen === 'adventure_map' && (
         <AdventureMapScreen
-          onSelectLevel={(lvlId) => {
-            setSelectedLevelId(lvlId);
+          onSelectMission={(missionId) => {
+            setSelectedStoryMissionId(missionId);
             setScreen('story_game');
           }}
           onOpenAnimalRescue={() => setScreen('animal_rescue')}
@@ -83,23 +88,21 @@ export const App: React.FC = () => {
       )}
       {screen === 'story_game' && (
         <StoryGameScreen
-          missionId={selectedLevelId}
+          missionId={selectedStoryMissionId}
           onExitToMap={() => setScreen('adventure_map')}
-          onMissionComplete={(mId, stars, gems) => {
-            saveManager.recordLevelComplete(mId, {
+          onMissionComplete={({ missionId, stars, gems, score, timeSec, coins, rescuedAnimalId }) => {
+            saveManager.recordStoryMissionComplete(
+              missionId,
               stars,
-              bestTime: 30,
-              bestScore: gems * 100,
-              collectedCoins: [],
-              specialCoinsCollected: [],
-              flawless: false,
-              firstClearClaimed: true,
-            });
-            const nextUnlocked = Math.min(50, mId + 1);
-            if (nextUnlocked > saveManager.getData().unlocked_level) {
-              saveManager.unlockLevel(nextUnlocked);
-            }
-            setScreen('adventure_map');
+              gems,
+              score,
+              timeSec,
+              coins,
+              rescuedAnimalId
+            );
+          }}
+          onNextMission={(nextMissionId) => {
+            setSelectedStoryMissionId(nextMissionId);
           }}
         />
       )}
@@ -157,7 +160,7 @@ export const App: React.FC = () => {
         <AchievementsScreen onBack={() => setScreen('title')} />
       )}
       {screen === 'how_to_play' && (
-        <HowTplayScreen onBack={() => setScreen('title')} />
+        <HowToPlayScreen onBack={() => setScreen('title')} />
       )}
       {screen === 'credits' && (
         <CreditsScreen onBack={() => setScreen('title')} />

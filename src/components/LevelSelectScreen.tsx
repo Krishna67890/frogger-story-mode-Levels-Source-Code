@@ -41,6 +41,7 @@ export const LevelSelectScreen: React.FC<LevelSelectScreenProps> = ({
   const [adModalOpen, setAdModalOpen] = useState(false);
 
   useEffect(() => {
+    audioManager.startMusicFadeIn('menu');
     const unsub = saveManager.subscribe(() => {
       setSave({ ...saveManager.getData() });
     });

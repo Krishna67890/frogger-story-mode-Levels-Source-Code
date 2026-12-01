@@ -1,6 +1,8 @@
 package com.krishna.frogger;
 
 import android.content.pm.ActivityInfo;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -8,10 +10,20 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.splashscreen.SplashScreen;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.google.android.gms.ads.AdError;
@@ -39,9 +51,9 @@ public class MainActivity extends BridgeActivity {
     public static final String REWARDED_INTERSTITIAL_UNIT_ID = "ca-app-pub-1889923922299467/9415432267";
     public static final String INTERSTITIAL_UNIT_ID = "ca-app-pub-1889923922299467/8988500399";
 
-    private RewardedAd rewardedAd;
-    private RewardedInterstitialAd rewardedInterstitialAd;
-    private InterstitialAd interstitialAd;
+    private volatile RewardedAd rewardedAd;
+    private volatile RewardedInterstitialAd rewardedInterstitialAd;
+    private volatile InterstitialAd interstitialAd;
     private AdView bannerAdView;
     private FrameLayout bannerContainer;
 
@@ -49,12 +61,22 @@ public class MainActivity extends BridgeActivity {
     private boolean isRewardedInterstitialLoading = false;
     private boolean isInterstitialLoading = false;
     private boolean isBannerLoading = false;
+    private boolean bannerAllowed = true;
+    private boolean webViewInterfaceAttached = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
+        EdgeToEdge.enable(
+            this,
+            SystemBarStyle.dark(Color.TRANSPARENT),
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        );
         super.onCreate(savedInstanceState);
+        setTheme(R.style.AppTheme_NoActionBar);
+        configureEdgeToEdgeWindow();
 
         try {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
@@ -92,32 +114,91 @@ public class MainActivity extends BridgeActivity {
         if (bannerAdView != null) {
             bannerAdView.resume();
         }
+        try {
+            if (getBridge() != null) {
+                WebView webView = getBridge().getWebView();
+                if (webView != null) {
+                    webView.onResume();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error resuming WebView", e);
+        }
         setupWebViewInterface();
+        notifyJsAppLifecycle(true, false);
     }
 
     @Override
     public void onPause() {
+        notifyJsAppLifecycle(false, false);
         if (bannerAdView != null) {
             bannerAdView.pause();
+        }
+        try {
+            if (getBridge() != null) {
+                WebView webView = getBridge().getWebView();
+                if (webView != null) {
+                    webView.onPause();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error pausing WebView", e);
         }
         super.onPause();
     }
 
     @Override
+    public void onStop() {
+        notifyJsAppLifecycle(false, false);
+        super.onStop();
+    }
+
+    @Override
     public void onDestroy() {
+        notifyJsAppLifecycle(false, true);
+        handler.removeCallbacksAndMessages(null);
         if (bannerAdView != null) {
             bannerAdView.destroy();
+            bannerAdView = null;
         }
         super.onDestroy();
+    }
+
+    private void configureEdgeToEdgeWindow() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+            View decorView = window.getDecorView();
+            decorView.setBackgroundColor(Color.parseColor("#050817"));
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+                controller.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error configuring edge-to-edge window", e);
+        }
     }
 
     private void setupWebViewInterface() {
         handler.post(() -> {
             try {
-                if (getBridge() != null) {
+                if (!webViewInterfaceAttached && getBridge() != null) {
                     WebView webView = getBridge().getWebView();
                     if (webView != null) {
                         webView.addJavascriptInterface(new AndroidAdMobInterface(), "AndroidAdMob");
+                        webViewInterfaceAttached = true;
                         Log.d(TAG, "AndroidAdMob JavascriptInterface attached");
                     }
                 }
@@ -125,6 +206,29 @@ public class MainActivity extends BridgeActivity {
                 Log.e(TAG, "Error attaching AndroidAdMob JavascriptInterface", e);
             }
         });
+    }
+
+    private void notifyJsAppLifecycle(final boolean isActive, final boolean isDestroyed) {
+        try {
+            if (getBridge() != null) {
+                final WebView webView = getBridge().getWebView();
+                if (webView != null) {
+                    final String script =
+                        "window.onFroggerAppLifecycle && window.onFroggerAppLifecycle(" +
+                        isActive +
+                        ", " +
+                        isDestroyed +
+                        ");";
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        webView.evaluateJavascript(script, null);
+                    } else {
+                        webView.post(() -> webView.evaluateJavascript(script, null));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error notifying JS app lifecycle", e);
+        }
     }
 
     public void loadRewardedAd(final String unitId) {
@@ -266,7 +370,9 @@ public class MainActivity extends BridgeActivity {
                     public void onAdLoaded() {
                         isBannerLoading = false;
                         Log.d(TAG, "Real Banner Ad Loaded successfully");
-                        showBannerAdView();
+                        if (bannerAllowed) {
+                            showBannerAdView();
+                        }
                     }
 
                     @Override
@@ -283,6 +389,7 @@ public class MainActivity extends BridgeActivity {
 
                 bannerAdView.loadAd(new AdRequest.Builder().build());
             } catch (Exception e) {
+                isBannerLoading = false;
                 Log.e(TAG, "Error creating banner ad", e);
             }
         });
@@ -290,6 +397,7 @@ public class MainActivity extends BridgeActivity {
 
     public void showBannerAdView() {
         handler.post(() -> {
+            bannerAllowed = true;
             try {
                 if (bannerAdView == null) {
                     loadBannerAd(BANNER_UNIT_ID);
@@ -306,7 +414,21 @@ public class MainActivity extends BridgeActivity {
                         );
                         containerParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                         bannerContainer.setLayoutParams(containerParams);
+                        ViewCompat.setOnApplyWindowInsetsListener(bannerContainer, (v, insets) -> {
+                            Insets bars = insets.getInsets(
+                                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                            );
+                            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
+                            if (lp != null) {
+                                lp.leftMargin = bars.left;
+                                lp.rightMargin = bars.right;
+                                lp.bottomMargin = bars.bottom;
+                                v.setLayoutParams(lp);
+                            }
+                            return insets;
+                        });
                         rootView.addView(bannerContainer);
+                        ViewCompat.requestApplyInsets(bannerContainer);
                     }
 
                     if (bannerAdView.getParent() == null) {
@@ -328,6 +450,7 @@ public class MainActivity extends BridgeActivity {
 
     public void hideBannerAdView() {
         handler.post(() -> {
+            bannerAllowed = false;
             try {
                 if (bannerContainer != null) {
                     bannerContainer.setVisibility(View.GONE);
@@ -426,6 +549,9 @@ public class MainActivity extends BridgeActivity {
                             Log.d(TAG, "User earned reward: " + rewardItem.getAmount() + " " + rewardItem.getType());
                             notifyJsRewardEarned();
                         });
+                    } else {
+                        notifyJsAdDismissed();
+                        loadRewardedAd(unitId);
                     }
                 });
                 return true;
@@ -448,6 +574,9 @@ public class MainActivity extends BridgeActivity {
                             Log.d(TAG, "User earned reward from Rewarded Interstitial: " + rewardItem.getAmount() + " " + rewardItem.getType());
                             notifyJsRewardEarned();
                         });
+                    } else {
+                        notifyJsAdDismissed();
+                        loadRewardedInterstitialAd(unitId);
                     }
                 });
                 return true;
@@ -464,6 +593,9 @@ public class MainActivity extends BridgeActivity {
                 handler.post(() -> {
                     if (interstitialAd != null) {
                         interstitialAd.show(MainActivity.this);
+                    } else {
+                        notifyJsAdDismissed();
+                        loadInterstitialAd(unitId);
                     }
                 });
                 return true;

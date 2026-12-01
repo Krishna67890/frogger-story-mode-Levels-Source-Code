@@ -15,6 +15,10 @@
 :root {
   --font-ui: "BetterVCR", monospace;
   --font-title: "Crackman", monospace;
+  --sai-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sai-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --sai-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sai-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 }
 
 * {
@@ -32,6 +36,7 @@ body,
   background-color: #050817;
   font-family: var(--font-ui);
   overscroll-behavior: none;
+  cursor: default;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -68,10 +73,10 @@ body,
 }
 
 .safe-area-root {
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: env(safe-area-inset-left, 0px);
+  padding-top: var(--sai-top);
+  padding-right: var(--sai-right);
+  padding-bottom: var(--sai-bottom);
+  padding-left: var(--sai-left);
 }
 
 .font-ui {

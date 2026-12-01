@@ -144,6 +144,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack, initialT
 
         {tab === 'Audio' && (
           <div className="space-y-4">
+            <ToggleRow
+              label="MUSIC ENABLED"
+              checked={data.music_enabled !== false}
+              onChange={(v) => update({ music_enabled: v })}
+            />
+            <ToggleRow
+              label="SFX ENABLED"
+              checked={data.sfx_enabled !== false}
+              onChange={(v) => update({ sfx_enabled: v })}
+            />
             <SliderRow
               label="MASTER VOLUME"
               value={data.master_volume}

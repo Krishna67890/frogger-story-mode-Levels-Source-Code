@@ -9,9 +9,11 @@ import type {
   SaveData,
   ShopUpgrades,
   SkinId,
+  StoryMissionProgressRecord,
   TouchControlSettings,
 } from './types';
 import { DEFAULT_CONTROLS, TOTAL_LEVELS } from './constants';
+import { TOTAL_STORY_MISSIONS } from './adventureData';
 import {
   createDailyAchievementsForToday,
   createDailyMissionsForToday,
@@ -77,6 +79,8 @@ const DEFAULT_SAVE: SaveData = {
   sfx_volume: 0.8,
   master_volume: 1.0,
   ambient_volume: 0.7,
+  music_enabled: true,
+  sfx_enabled: true,
   mute: false,
 
   fullscreen: false,
@@ -104,6 +108,9 @@ const DEFAULT_SAVE: SaveData = {
   viewed_intro: false,
   continue_save: null,
   controls: {},
+  story_unlocked_mission: 1,
+  story_progress: {},
+  story_intro_viewed: false,
 };
 
 export interface CompletionRewardResult {
@@ -145,6 +152,23 @@ class SaveManager {
           };
         }
       }
+      const normalizedStoryProgress: Record<number, StoryMissionProgressRecord> = {};
+      if (parsed.story_progress) {
+        for (const [k, v] of Object.entries(parsed.story_progress)) {
+          const rec = v as Partial<StoryMissionProgressRecord>;
+          normalizedStoryProgress[Number(k)] = {
+            stars: rec.stars ?? 0,
+            bestTime: rec.bestTime ?? Number.POSITIVE_INFINITY,
+            bestScore: rec.bestScore ?? 0,
+            gems: rec.gems ?? 0,
+            completed: Boolean(rec.completed),
+          };
+        }
+      }
+      const unlockedStory = Math.max(
+        1,
+        Math.min(TOTAL_STORY_MISSIONS, Number(parsed.story_unlocked_mission ?? 1) || 1)
+      );
       return {
         ...structuredClone(DEFAULT_SAVE),
         ...parsed,
@@ -165,10 +189,16 @@ class SaveManager {
         level_progress: normalizedProgress,
         achievements: { ...(parsed.achievements ?? {}) },
         mission_best: { ...(parsed.mission_best ?? {}) },
+        rescued_animals: { ...(parsed.rescued_animals ?? {}) },
         controls: { ...(parsed.controls ?? {}) },
         daily_missions: parsed.daily_missions ?? null,
         daily_achievements: parsed.daily_achievements ?? null,
         continue_save: parsed.continue_save ?? null,
+        story_unlocked_mission: unlockedStory,
+        story_progress: normalizedStoryProgress,
+        story_intro_viewed: Boolean(parsed.story_intro_viewed),
+        music_enabled: parsed.music_enabled !== false,
+        sfx_enabled: parsed.sfx_enabled !== false,
       };
     } catch {
       return structuredClone(DEFAULT_SAVE);
@@ -613,6 +643,78 @@ class SaveManager {
 
   matchesAction(action: BindableAction, code: string): boolean {
     return this.getActionCodes(action).includes(code);
+  }
+
+  // --- Story Mode (completely isolated from Classic Mode level_progress & unlocked_level) ---
+  isStoryMissionUnlocked(missionId: number): boolean {
+    return missionId >= 1 && missionId <= (this.data.story_unlocked_mission || 1);
+  }
+
+  isStoryChapterUnlocked(chapterId: number): boolean {
+    if (chapterId <= 1) return true;
+    const prevBossMissionId = (chapterId - 1) * 5;
+    return Boolean(this.data.story_progress?.[prevBossMissionId]?.completed);
+  }
+
+  getStoryMissionProgress(missionId: number): StoryMissionProgressRecord | null {
+    return this.data.story_progress?.[missionId] ?? null;
+  }
+
+  recordStoryMissionComplete(
+    missionId: number,
+    stars: number,
+    gems: number,
+    score: number,
+    timeSec: number,
+    coinsEarned: number,
+    rescuedAnimalId?: string
+  ): { unlockedNextMission: number | null; unlockedChapterId: number | null; firstClear: boolean } {
+    const prev = this.data.story_progress?.[missionId];
+    const firstClear = !prev?.completed;
+
+    this.data.story_progress = {
+      ...(this.data.story_progress ?? {}),
+      [missionId]: {
+        stars: Math.max(prev?.stars ?? 0, stars),
+        bestTime: Math.min(prev?.bestTime ?? Number.POSITIVE_INFINITY, timeSec),
+        bestScore: Math.max(prev?.bestScore ?? 0, score),
+        gems: Math.max(prev?.gems ?? 0, gems),
+        completed: true,
+      },
+    };
+
+    const walletReward = Math.max(0, coinsEarned) + (firstClear ? 25 : 0);
+    if (walletReward > 0) {
+      this.data.coins += walletReward;
+      this.data.total_coins += walletReward;
+    }
+
+    if (rescuedAnimalId && !this.data.rescued_animals[rescuedAnimalId]) {
+      this.data.rescued_animals = {
+        ...this.data.rescued_animals,
+        [rescuedAnimalId]: true,
+      };
+    }
+
+    let unlockedNextMission: number | null = null;
+    let unlockedChapterId: number | null = null;
+    if (missionId < TOTAL_STORY_MISSIONS) {
+      const nextId = missionId + 1;
+      if ((this.data.story_unlocked_mission || 1) < nextId) {
+        this.data.story_unlocked_mission = nextId;
+        unlockedNextMission = nextId;
+        if (missionId % 5 === 0) {
+          unlockedChapterId = Math.floor(missionId / 5) + 1;
+        }
+      }
+    }
+
+    if (score > this.data.best_score) {
+      this.data.best_score = score;
+    }
+
+    this.save();
+    return { unlockedNextMission, unlockedChapterId, firstClear };
   }
 }
 

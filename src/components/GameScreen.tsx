@@ -209,6 +209,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   });
   const [currentLevelId, setCurrentLevelId] = useState<number>(initialLevelId);
   const levelRef = useRef<LevelDef>(getLevel(initialLevelId));
+  const mountedLevelInitRef = useRef<boolean>(false);
 
   const [gameState, setGameState] = useState<GameState>('PLAYING');
   const gameStateRef = useRef<GameState>('PLAYING');
@@ -296,7 +297,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     name: string;
     difficultyLabel: string;
   } | null>(null);
-  const [checkpointRow, setCheckpointRow] = useState<number | null>(null);
   const [hintBanner, setHintBanner] = useState<string | undefined>(
     () => getLevel(initialLevelId).hint
   );
@@ -710,7 +710,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     });
     setRunCoinCount(saveManager.getLevelProgress(lvl.id)?.collectedCoins.length ?? 0);
     setLevelBanner({ id: lvl.id, name: lvl.name, difficultyLabel: lvl.difficultyLabel });
-    setCheckpointRow(null);
     setLevelSummary(null);
     setLevelClearAdClaimed(false);
     if (resetLives) setRevivesUsed(0);
@@ -725,7 +724,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   }, [onLevelChange, syncHud]);
 
   useEffect(() => {
-    loadLevel(initialLevelId, true);
+    adManager.hideNativeBanner();
+  }, []);
+
+  useEffect(() => {
+    if (!mountedLevelInitRef.current) {
+      mountedLevelInitRef.current = true;
+      loadLevel(initialLevelId, true);
+      return;
+    }
+    if (levelRef.current.id !== initialLevelId) {
+      loadLevel(initialLevelId, true);
+    }
   }, [initialLevelId, loadLevel]);
 
   const tryHop = useCallback(
@@ -888,15 +898,31 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     [spawnParticles]
   );
 
-  const setPausedState = useCallback((next: GameState) => {
-    gameStateRef.current = next;
-    setGameState(next);
-    if (next === 'PAUSED') {
-      audioManager.pauseMusic();
-    } else if (next === 'PLAYING') {
-      audioManager.resumeMusic();
-    }
+  const clearActiveInputs = useCallback(() => {
+    simRef.current.heldDir = { x: 0, y: 0 };
+    simRef.current.fireKeyHeld = false;
+    simRef.current.pressedKeys.clear();
+    simRef.current.inputBuffer = { x: 0, y: 0 };
+    swipeStartRef.current = null;
+    joyStateRef.current = { pointerId: null, centerX: 0, centerY: 0, vecX: 0, vecY: 0 };
+    fireStateRef.current = { pointerId: null, centerX: 0, centerY: 0, holding: false, aiming: false };
+    setJoystickUi({ active: false, dx: 0, dy: 0, floatX: null, floatY: null });
+    setAimStickUi({ active: false, dx: 0, dy: 0 });
   }, []);
+
+  const setPausedState = useCallback(
+    (next: GameState) => {
+      clearActiveInputs();
+      gameStateRef.current = next;
+      setGameState(next);
+      if (next === 'PAUSED') {
+        audioManager.pauseMusic();
+      } else if (next === 'PLAYING') {
+        audioManager.resumeMusic();
+      }
+    },
+    [clearActiveInputs]
+  );
 
   const handleRewardedAdComplete = useCallback(() => {
     const sim = simRef.current;
@@ -960,13 +986,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       pushToast('❤️ +1 EXTRA HEART!', '#ff8080');
     }
 
+    clearActiveInputs();
     setAdModal((prev) => ({ ...prev, open: false }));
     gameStateRef.current = 'PLAYING';
     setGameState('PLAYING');
     audioManager.resumeMusic();
     audioManager.playNamedSfx('powerup');
     syncHud();
-  }, [adModal.reason, pushToast, spawnParticles, syncHud]);
+  }, [adModal.reason, clearActiveInputs, pushToast, spawnParticles, syncHud]);
 
   // Keyboard bindings
   useEffect(() => {
@@ -1036,11 +1063,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearActiveInputs);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearActiveInputs);
     };
-  }, [loadLevel, setPausedState, tryHop, tryShoot]);
+  }, [clearActiveInputs, loadLevel, setPausedState, tryHop, tryShoot]);
 
   // Main Physics + Render Loop
   useEffect(() => {
@@ -1451,7 +1480,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           if (curRowDef.kind === 'safe' && curRowDef.checkpoint && sim.respawnRow > sim.playerRow) {
             sim.respawnRow = sim.playerRow;
             sim.respawnCol = xToNearestCol(sim.playerX);
-            setCheckpointRow(sim.playerRow);
             audioManager.playNamedSfx('checkpoint');
             pushToast('CHECKPOINT SAVED!', '#ffd94d');
           }
@@ -1507,7 +1535,6 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             if (landedRow.kind === 'safe' && landedRow.checkpoint && sim.respawnRow > sim.playerRow) {
               sim.respawnRow = sim.playerRow;
               sim.respawnCol = xToNearestCol(sim.playerX);
-              setCheckpointRow(sim.playerRow);
               audioManager.playNamedSfx('checkpoint');
               spawnParticles(sim.playerX, sim.playerY, 14, 'rgba(255,217,77,0.9)', {
                 gravity: -30,
@@ -2176,7 +2203,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           // Checkpoint marker
           if (rowDef.kind === 'safe' && rowDef.checkpoint) {
-            const reached = checkpointRow !== null && checkpointRow <= r;
+            const reached = sim.respawnRow < totalRows - 1 && sim.respawnRow <= r;
             ctx.fillStyle = reached
               ? 'rgba(77, 255, 153, 0.25)'
               : 'rgba(255, 217, 77, 0.22)';
@@ -2534,7 +2561,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [checkpointRow, pushToast, spawnFireworks, spawnParticles, syncHud, tryHop, tryShoot, updateMissionAndAchievements]);
+  }, [pushToast, spawnFireworks, spawnParticles, syncHud, tryHop, tryShoot, updateMissionAndAchievements]);
 
   // Screen Swipe & Tap-to-Shoot canvas handlers (UI controls stopPropagation so they never conflict)
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -2552,6 +2579,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           ? e.clientX < rect.left + rect.width * 0.55
           : e.clientX > rect.left + rect.width * 0.45;
       if (onMoveSide) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if pointer capture is unsupported
+        }
         joyStateRef.current = {
           pointerId: e.pointerId,
           centerX: e.clientX,
@@ -2662,7 +2694,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
       {/* Top-Left HUD */}
       {hudVisible && (
-        <div className="absolute top-2 left-2 sm:top-3 sm:left-3.5 z-10 min-w-0 max-w-[58vw] sm:min-w-[295px] sm:max-w-[90vw] rounded-xl border border-[#4dff99]/35 bg-[#080f1f]/80 backdrop-blur-sm px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-lg pointer-events-none">
+        <div
+          style={{
+            top: 'calc(8px + var(--sai-top))',
+            left: 'calc(8px + var(--sai-left))',
+          }}
+          className="absolute z-10 min-w-0 max-w-[56vw] sm:min-w-[295px] sm:max-w-[90vw] rounded-xl border border-[#4dff99]/35 bg-[#080f1f]/80 backdrop-blur-sm px-2.5 sm:px-3.5 py-1.5 sm:py-2 shadow-lg pointer-events-none"
+        >
           <div className="flex items-center justify-between gap-2 sm:gap-4 font-ui text-[10px] sm:text-sm">
             <span className="text-[#66ffbf] font-bold truncate">
               LV {currentLevelId}/{TOTAL_LEVELS} &bull; {lvl.name} ({lvl.difficultyLabel})
@@ -2704,7 +2742,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
       {/* Boss Health Bar (Top Center, clears narrow phone HUD below) */}
       {combatHud.boss && gameState === 'PLAYING' && (
-        <div className="pointer-events-none absolute top-[4.6rem] sm:top-3 left-1/2 -translate-x-1/2 z-10 w-[260px] sm:w-[300px] max-w-[82vw] sm:max-w-[55vw] rounded-xl border border-[#ef4444]/60 bg-[#1a0814]/85 px-3 py-1.5 shadow-xl">
+        <div
+          style={{ top: 'calc(4.6rem + var(--sai-top))' }}
+          className="pointer-events-none absolute sm:!top-3 left-1/2 -translate-x-1/2 z-10 w-[260px] sm:w-[300px] max-w-[82vw] sm:max-w-[55vw] rounded-xl border border-[#ef4444]/60 bg-[#1a0814]/85 px-3 py-1.5 shadow-xl"
+        >
           <div className="flex items-center justify-between font-ui text-[10px] sm:text-[11px] font-bold text-[#fca5a5] mb-1">
             <span className="truncate">
               👹 {combatHud.boss.name} (P{combatHud.boss.phase})
@@ -2724,7 +2765,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
       {/* Top-Right Controls */}
       {gameState === 'PLAYING' && (
-        <div className="absolute top-2 right-2 sm:top-3 sm:right-3.5 z-10 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2 max-w-[38vw] sm:max-w-none">
+        <div
+          style={{
+            top: 'calc(8px + var(--sai-top))',
+            right: 'calc(8px + var(--sai-right))',
+          }}
+          className="absolute z-10 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2 max-w-[38vw] sm:max-w-none"
+        >
           {hudStats.lives <= 1 && (
             <button
               type="button"
@@ -2861,10 +2908,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   top: joystickUi.floatY - stickDim / 2,
                 }
               : {
-                  bottom: 20 - touchCfg.move_offset_y,
+                  bottom: `calc(${20 - touchCfg.move_offset_y}px + var(--sai-bottom))`,
                   ...(moveOnLeft
-                    ? { left: 20 + touchCfg.move_offset_x }
-                    : { right: 20 - touchCfg.move_offset_x }),
+                    ? { left: `calc(${20 + touchCfg.move_offset_x}px + var(--sai-left))` }
+                    : { right: `calc(${20 - touchCfg.move_offset_x}px + var(--sai-right))` }),
                 }),
           }}
           className="absolute z-20 rounded-full border-2 border-[#4dff99]/55 bg-[#0b162e]/70 flex items-center justify-center touch-none cursor-pointer"
@@ -2893,10 +2940,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             width: stickDim,
             height: stickDim,
             opacity: touchCfg.button_opacity,
-            bottom: 20 - touchCfg.move_offset_y,
+            bottom: `calc(${20 - touchCfg.move_offset_y}px + var(--sai-bottom))`,
             ...(moveOnLeft
-              ? { left: 20 + touchCfg.move_offset_x }
-              : { right: 20 - touchCfg.move_offset_x }),
+              ? { left: `calc(${20 + touchCfg.move_offset_x}px + var(--sai-left))` }
+              : { right: `calc(${20 - touchCfg.move_offset_x}px + var(--sai-right))` }),
           }}
           className="absolute z-20 grid grid-cols-3 gap-1.5 touch-none"
         >
@@ -3046,10 +3093,10 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             width: fireDim,
             height: fireDim,
             opacity: touchCfg.button_opacity,
-            bottom: 24 - touchCfg.fire_offset_y,
+            bottom: `calc(${24 - touchCfg.fire_offset_y}px + var(--sai-bottom))`,
             ...(moveOnLeft
-              ? { right: 24 - touchCfg.fire_offset_x }
-              : { left: 24 + touchCfg.fire_offset_x }),
+              ? { right: `calc(${24 - touchCfg.fire_offset_x}px + var(--sai-right))` }
+              : { left: `calc(${24 + touchCfg.fire_offset_x}px + var(--sai-left))` }),
           }}
           className={`absolute z-20 rounded-full border-2 flex flex-col items-center justify-center touch-none cursor-pointer shadow-xl transition-transform ${
             aimStickUi.active
@@ -3390,6 +3437,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         open={interstitialOpen}
         onComplete={() => {
           setInterstitialOpen(false);
+          audioManager.resumeMusic();
           const fn = pendingAfterInterstitialRef.current;
           pendingAfterInterstitialRef.current = null;
           fn?.();

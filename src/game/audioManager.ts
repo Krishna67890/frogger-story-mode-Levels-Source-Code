@@ -1,3 +1,5 @@
+import { App } from '@capacitor/app';
+import type { PluginListenerHandle } from '@capacitor/core';
 import { saveManager } from './saveManager';
 
 export type SfxName =
@@ -34,19 +36,237 @@ export type SfxName =
 
 export type MusicMode = 'menu' | 'gameplay' | 'intense' | 'final' | 'victory';
 
+declare global {
+  interface Window {
+    onFroggerAppLifecycle?: (isActive: boolean, isDestroyed?: boolean) => void;
+  }
+}
+
 class AudioManager {
   private ctx: AudioContext | null = null;
+  private sfxBus: GainNode | null = null;
   private musicEl: HTMLAudioElement | null = null;
   private musicStarted = false;
-  private musicPaused = false;
+  private musicWanted = false;
+  private musicPausedByGame = false;
   private fadeFrame: number | null = null;
   private currentFadeLevel = 0;
   private musicMode: MusicMode = 'menu';
   private pulseTimer: number | null = null;
   private pulseStep = 0;
 
+  private nativeActive = true;
+  private domVisible = true;
+  private pageActive = true;
+  private appSuspended = false;
+  private released = false;
+  private lifecycleInitialized = false;
+  private capAppHandle: PluginListenerHandle | null = null;
+  private lifecycleCleanup: (() => void) | null = null;
+  private unlockCleanup: (() => void) | null = null;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      this.initLifecycle();
+    }
+  }
+
+  initLifecycle(): void {
+    if (this.lifecycleInitialized || typeof window === 'undefined') return;
+    this.lifecycleInitialized = true;
+    this.released = false;
+    this.domVisible =
+      typeof document !== 'undefined' ? !document.hidden && document.visibilityState !== 'hidden' : true;
+    this.pageActive = true;
+    this.appSuspended = !(this.nativeActive && this.domVisible && this.pageActive);
+
+    const onVisibilityChange = () => {
+      this.domVisible =
+        typeof document !== 'undefined'
+          ? !document.hidden && document.visibilityState !== 'hidden'
+          : true;
+      this.recomputeLifecycleState();
+    };
+
+    const onPageHide = (e: PageTransitionEvent) => {
+      this.pageActive = false;
+      this.recomputeLifecycleState();
+      if (!e.persisted) {
+        this.releaseAll();
+      }
+    };
+
+    const onPageShow = () => {
+      this.released = false;
+      this.pageActive = true;
+      this.domVisible =
+        typeof document !== 'undefined'
+          ? !document.hidden && document.visibilityState !== 'hidden'
+          : true;
+      this.recomputeLifecycleState();
+    };
+
+    const onBeforeUnload = () => {
+      this.releaseAll();
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    window.onFroggerAppLifecycle = (isActive: boolean, isDestroyed?: boolean) => {
+      if (isDestroyed) {
+        this.releaseAll();
+        return;
+      }
+      if (isActive) {
+        this.released = false;
+        this.pageActive = true;
+      }
+      this.setNativeActive(Boolean(isActive));
+    };
+
+    try {
+      const maybePromise = App.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          this.released = false;
+          this.pageActive = true;
+        }
+        this.setNativeActive(Boolean(isActive));
+      });
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise
+          .then((handle) => {
+            this.capAppHandle = handle;
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Non-Capacitor environment
+    }
+
+    this.lifecycleCleanup = () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (window.onFroggerAppLifecycle) {
+        delete window.onFroggerAppLifecycle;
+      }
+      if (this.capAppHandle) {
+        void this.capAppHandle.remove().catch(() => {});
+        this.capAppHandle = null;
+      }
+    };
+  }
+
+  private setNativeActive(active: boolean): void {
+    this.nativeActive = active;
+    this.recomputeLifecycleState();
+  }
+
+  private recomputeLifecycleState(): void {
+    if (typeof document !== 'undefined') {
+      this.domVisible = !document.hidden && document.visibilityState !== 'hidden';
+    }
+    const shouldSuspend = !(this.nativeActive && this.domVisible && this.pageActive);
+    if (shouldSuspend === this.appSuspended) return;
+
+    this.appSuspended = shouldSuspend;
+    if (shouldSuspend) {
+      this.handleAppBackground();
+    } else {
+      this.handleAppForeground();
+    }
+  }
+
+  private isInactive(): boolean {
+    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) {
+      return true;
+    }
+    return this.appSuspended || !this.nativeActive || !this.domVisible || !this.pageActive;
+  }
+
+  private canPlayMusic(): boolean {
+    const d = saveManager.getData();
+    return !d.mute && d.music_enabled !== false && d.master_volume > 0 && d.music_volume > 0;
+  }
+
+  private canPlaySfx(): boolean {
+    const d = saveManager.getData();
+    return !d.mute && d.sfx_enabled !== false && d.master_volume > 0 && d.sfx_volume > 0;
+  }
+
+  private canPlayAmbient(): boolean {
+    const d = saveManager.getData();
+    return !d.mute && d.sfx_enabled !== false && d.master_volume > 0 && d.ambient_volume > 0;
+  }
+
+  private handleAppBackground(): void {
+    this.cancelFade();
+    this.clearPulseTimer();
+    this.clearUnlockListeners();
+
+    if (this.musicEl && !this.musicEl.paused) {
+      try {
+        this.musicEl.pause();
+      } catch {
+        // Ignore pause error
+      }
+    }
+
+    if (this.sfxBus) {
+      try {
+        this.sfxBus.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.sfxBus = null;
+    }
+
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private handleAppForeground(): void {
+    if (this.released || this.isInactive()) return;
+
+    const shouldResumeContext =
+      this.canPlaySfx() ||
+      this.canPlayAmbient() ||
+      (this.musicWanted && !this.musicPausedByGame && this.canPlayMusic());
+
+    if (shouldResumeContext && this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+
+    if (this.musicWanted && !this.musicPausedByGame && this.canPlayMusic()) {
+      if (this.musicEl && this.musicStarted) {
+        this.applyMusicPlaybackRate();
+        if (this.currentFadeLevel < 0.99) {
+          this.fadeTo(1.0, 500);
+        } else {
+          this.applyVolumes();
+        }
+        if (this.musicEl.paused) {
+          this.playMusicElSafely();
+        } else {
+          this.updateMusicPulseLoop();
+        }
+      } else {
+        this.startMusicFadeIn(this.musicMode);
+      }
+    }
+  }
+
   private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' || this.released || this.isInactive()) return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -55,50 +275,148 @@ class AudioManager {
         this.ctx = new AudioCtx();
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state === 'suspended' && !this.isInactive()) {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
 
+  private getSfxDestination(ctx: AudioContext): AudioNode {
+    if (!this.sfxBus || this.sfxBus.context !== ctx) {
+      this.sfxBus = ctx.createGain();
+      this.sfxBus.gain.value = 1;
+      this.sfxBus.connect(ctx.destination);
+    }
+    return this.sfxBus;
+  }
+
   private effectiveMusicVolume(): number {
     const d = saveManager.getData();
-    if (d.mute) return 0;
+    if (d.mute || d.music_enabled === false) return 0;
     return Math.max(0, Math.min(1, d.master_volume * d.music_volume * this.currentFadeLevel));
   }
 
   private effectiveSfxVolume(): number {
     const d = saveManager.getData();
-    if (d.mute) return 0;
+    if (d.mute || d.sfx_enabled === false) return 0;
     return Math.max(0, Math.min(1, d.master_volume * d.sfx_volume));
   }
 
   private effectiveAmbientVolume(): number {
     const d = saveManager.getData();
-    if (d.mute) return 0;
+    if (d.mute || d.sfx_enabled === false) return 0;
     return Math.max(0, Math.min(1, d.master_volume * d.ambient_volume));
+  }
+
+  private applyMusicPlaybackRate(): void {
+    if (this.musicEl) {
+      this.musicEl.playbackRate =
+        this.musicMode === 'final'
+          ? 1.12
+          : this.musicMode === 'intense'
+          ? 1.06
+          : this.musicMode === 'victory'
+          ? 1.04
+          : 1.0;
+    }
   }
 
   setMusicMode(mode: MusicMode): void {
     this.musicMode = mode;
-    if (this.musicEl) {
-      // Subtle tempo/pitch feel on intense/final modes where browser supports it
-      this.musicEl.playbackRate =
-        mode === 'final' ? 1.12 : mode === 'intense' ? 1.06 : mode === 'victory' ? 1.04 : 1.0;
-    }
+    this.applyMusicPlaybackRate();
     this.updateMusicPulseLoop();
+  }
+
+  private clearPulseTimer(): void {
+    if (this.pulseTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.pulseTimer);
+      this.pulseTimer = null;
+    }
+  }
+
+  private cancelFade(): void {
+    if (this.fadeFrame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.fadeFrame);
+      this.fadeFrame = null;
+    }
+  }
+
+  private clearUnlockListeners(): void {
+    if (this.unlockCleanup) {
+      this.unlockCleanup();
+      this.unlockCleanup = null;
+    }
+  }
+
+  private armAutoplayUnlock(): void {
+    if (typeof window === 'undefined' || this.unlockCleanup || this.released) return;
+    const unlock = () => {
+      this.clearUnlockListeners();
+      if (!this.released && !this.isInactive() && this.musicWanted && !this.musicPausedByGame) {
+        this.startMusicFadeIn(this.musicMode);
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    this.unlockCleanup = () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }
+
+  private playMusicElSafely(): void {
+    const el = this.musicEl;
+    if (!el || this.released || this.isInactive() || !this.musicWanted || this.musicPausedByGame || !this.canPlayMusic()) {
+      return;
+    }
+    this.applyMusicPlaybackRate();
+    el.volume = this.effectiveMusicVolume();
+    el.play()
+      .then(() => {
+        if (
+          this.released ||
+          this.isInactive() ||
+          !this.musicWanted ||
+          this.musicPausedByGame ||
+          !this.canPlayMusic()
+        ) {
+          if (this.musicEl && !this.musicEl.paused) {
+            this.musicEl.pause();
+          }
+          return;
+        }
+        this.musicStarted = true;
+        if (this.currentFadeLevel < 0.99) {
+          this.fadeTo(1.0, 900);
+        } else {
+          this.applyVolumes();
+        }
+        this.updateMusicPulseLoop();
+      })
+      .catch(() => {
+        this.armAutoplayUnlock();
+      });
   }
 
   private updateMusicPulseLoop(): void {
     if (typeof window === 'undefined') return;
-    if (this.pulseTimer !== null) {
-      window.clearInterval(this.pulseTimer);
-      this.pulseTimer = null;
+    this.clearPulseTimer();
+    if (this.released || this.isInactive() || !this.musicWanted || this.musicPausedByGame || !this.canPlayMusic()) {
+      return;
     }
     if (this.musicMode === 'intense' || this.musicMode === 'final' || this.musicMode === 'victory') {
       const intervalMs = this.musicMode === 'final' ? 240 : this.musicMode === 'intense' ? 320 : 380;
       this.pulseTimer = window.setInterval(() => {
-        if (this.musicPaused || !this.musicStarted) return;
+        if (
+          this.released ||
+          this.isInactive() ||
+          this.musicPausedByGame ||
+          !this.musicWanted ||
+          !this.musicStarted ||
+          !this.canPlayMusic()
+        ) {
+          return;
+        }
         const vol = this.effectiveMusicVolume() * 0.08;
         if (vol <= 0.002) return;
         const ctx = this.ensureContext();
@@ -119,53 +437,90 @@ class AudioManager {
     if (this.musicEl) {
       this.musicEl.volume = this.effectiveMusicVolume();
     }
+
+    if (!this.canPlaySfx() && !this.canPlayAmbient() && this.sfxBus) {
+      try {
+        this.sfxBus.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.sfxBus = null;
+    }
+
+    if (!this.canPlayMusic()) {
+      this.cancelFade();
+      this.clearPulseTimer();
+      if (this.musicEl && !this.musicEl.paused) {
+        this.musicEl.pause();
+      }
+      return;
+    }
+
+    if (!this.released && !this.isInactive() && this.musicWanted && !this.musicPausedByGame) {
+      if (!this.musicEl || !this.musicStarted) {
+        this.startMusicFadeIn(this.musicMode);
+      } else if (this.musicEl.paused) {
+        if (this.currentFadeLevel <= 0.01) {
+          this.currentFadeLevel = 0;
+        }
+        this.playMusicElSafely();
+      } else {
+        this.updateMusicPulseLoop();
+      }
+    }
   }
 
   startMusicFadeIn(mode?: MusicMode): void {
     if (mode) this.musicMode = mode;
     if (typeof window === 'undefined') return;
+    this.initLifecycle();
+    this.released = false;
+    this.musicWanted = true;
+    this.musicPausedByGame = false;
+
     if (!this.musicEl) {
       this.musicEl = new Audio('/audio/music.wav');
       this.musicEl.loop = true;
       this.musicEl.preload = 'auto';
     }
-    this.setMusicMode(this.musicMode);
+    this.applyMusicPlaybackRate();
 
-    if (this.musicStarted && !this.musicEl.paused) {
-      this.applyVolumes();
+    if (this.isInactive() || !this.canPlayMusic()) {
+      this.musicEl.volume = this.effectiveMusicVolume();
+      this.clearPulseTimer();
       return;
     }
 
-    this.musicPaused = false;
-    this.currentFadeLevel = 0;
-    this.musicEl.volume = 0;
-    this.musicEl
-      .play()
-      .then(() => {
-        this.musicStarted = true;
-        this.fadeTo(1.0, 900);
-        this.updateMusicPulseLoop();
-      })
-      .catch(() => {
-        const unlock = () => {
-          window.removeEventListener('pointerdown', unlock);
-          window.removeEventListener('keydown', unlock);
-          if (!this.musicPaused) {
-            this.startMusicFadeIn();
-          }
-        };
-        window.addEventListener('pointerdown', unlock, { once: true });
-        window.addEventListener('keydown', unlock, { once: true });
-      });
+    if (this.musicStarted && !this.musicEl.paused) {
+      // Cancel any prior fade-out animation so returning to menu doesn't silence music
+      this.cancelFade();
+      if (this.currentFadeLevel < 0.99) {
+        this.fadeTo(1.0, 500);
+      } else {
+        this.applyVolumes();
+      }
+      this.updateMusicPulseLoop();
+      return;
+    }
+
+    this.cancelFade();
+    if (!this.musicStarted) {
+      this.currentFadeLevel = 0;
+    }
+    this.playMusicElSafely();
   }
 
   fadeOutMusic(): void {
-    if (this.pulseTimer !== null && typeof window !== 'undefined') {
-      window.clearInterval(this.pulseTimer);
-      this.pulseTimer = null;
+    this.musicWanted = false;
+    this.clearPulseTimer();
+    this.clearUnlockListeners();
+    if (!this.musicEl || this.musicEl.paused) {
+      this.musicStarted = false;
+      this.currentFadeLevel = 0;
+      return;
     }
-    if (!this.musicEl || this.musicEl.paused) return;
     this.fadeTo(0, 700, () => {
+      if (this.musicWanted) return;
       if (this.musicEl) {
         this.musicEl.pause();
         this.musicEl.currentTime = 0;
@@ -175,31 +530,126 @@ class AudioManager {
   }
 
   pauseMusic(): void {
-    this.musicPaused = true;
+    this.musicPausedByGame = true;
+    this.clearPulseTimer();
     if (this.musicEl && !this.musicEl.paused) {
       this.musicEl.pause();
     }
   }
 
   resumeMusic(): void {
-    this.musicPaused = false;
+    this.musicPausedByGame = false;
+    if (this.released || this.isInactive() || !this.musicWanted || !this.canPlayMusic()) {
+      return;
+    }
     if (this.musicEl && this.musicStarted && this.musicEl.paused) {
-      this.applyVolumes();
-      this.musicEl.play().catch(() => {});
+      if (this.currentFadeLevel <= 0.01) {
+        this.currentFadeLevel = 1.0;
+      }
+      this.playMusicElSafely();
+    } else if (!this.musicStarted) {
+      this.startMusicFadeIn(this.musicMode);
     }
   }
 
-  private fadeTo(target: number, durationMs: number, onDone?: () => void): void {
-    if (this.fadeFrame !== null) {
-      cancelAnimationFrame(this.fadeFrame);
-      this.fadeFrame = null;
+  releaseAll(): void {
+    this.released = true;
+    this.musicWanted = false;
+    this.musicPausedByGame = false;
+    this.musicStarted = false;
+    this.currentFadeLevel = 0;
+    this.cancelFade();
+    this.clearPulseTimer();
+    this.clearUnlockListeners();
+
+    if (this.musicEl) {
+      try {
+        this.musicEl.pause();
+        this.musicEl.currentTime = 0;
+        this.musicEl.removeAttribute('src');
+        this.musicEl.load();
+      } catch {
+        // Ignore teardown errors
+      }
+      this.musicEl = null;
     }
+
+    if (this.sfxBus) {
+      try {
+        this.sfxBus.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.sfxBus = null;
+    }
+
+    if (this.ctx) {
+      const ctxToClose = this.ctx;
+      this.ctx = null;
+      try {
+        if (ctxToClose.state !== 'closed') {
+          void ctxToClose.close().catch(() => {});
+        }
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+
+  disposeLifecycleForTests(): void {
+    this.releaseAll();
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
+    this.lifecycleInitialized = false;
+    this.nativeActive = true;
+    this.domVisible = true;
+    this.pageActive = true;
+    this.appSuspended = false;
+    this.released = false;
+  }
+
+  isAppSuspended(): boolean {
+    return this.isInactive();
+  }
+
+  getAudioDebugState(): {
+    appSuspended: boolean;
+    released: boolean;
+    musicWanted: boolean;
+    musicStarted: boolean;
+    musicPausedByGame: boolean;
+    musicMode: MusicMode;
+    musicPlaying: boolean;
+    ctxState: string | null;
+  } {
+    return {
+      appSuspended: this.isInactive(),
+      released: this.released,
+      musicWanted: this.musicWanted,
+      musicStarted: this.musicStarted,
+      musicPausedByGame: this.musicPausedByGame,
+      musicMode: this.musicMode,
+      musicPlaying: Boolean(this.musicEl && !this.musicEl.paused),
+      ctxState: this.ctx ? this.ctx.state : null,
+    };
+  }
+
+  private fadeTo(target: number, durationMs: number, onDone?: () => void): void {
+    this.cancelFade();
     const start = this.currentFadeLevel;
     const startTime = performance.now();
     const step = (now: number) => {
+      if (this.released || this.isInactive()) {
+        this.fadeFrame = null;
+        return;
+      }
       const t = Math.min(1, (now - startTime) / durationMs);
       this.currentFadeLevel = start + (target - start) * t;
-      this.applyVolumes();
+      if (this.musicEl) {
+        this.musicEl.volume = this.effectiveMusicVolume();
+      }
       if (t < 1) {
         this.fadeFrame = requestAnimationFrame(step);
       } else {
@@ -211,6 +661,7 @@ class AudioManager {
   }
 
   playRiverAmbienceTick(): void {
+    if (this.released || this.isInactive() || !this.canPlayAmbient()) return;
     const vol = this.effectiveAmbientVolume() * 0.06;
     if (vol <= 0.002) return;
     const ctx = this.ensureContext();
@@ -219,6 +670,7 @@ class AudioManager {
   }
 
   playNamedSfx(name: SfxName): void {
+    if (this.released || this.isInactive() || !this.canPlaySfx()) return;
     const vol = this.effectiveSfxVolume();
     if (vol <= 0.001) return;
     const ctx = this.ensureContext();
@@ -324,6 +776,7 @@ class AudioManager {
 
   triggerHaptic(ms = 14): void {
     try {
+      if (this.released || this.isInactive()) return;
       const d = saveManager.getData();
       if (!d.touch_controls?.vibration_enabled) return;
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -342,11 +795,12 @@ class AudioManager {
     harmonic: number,
     wave: OscillatorType = 'sine'
   ): void {
+    const dest = this.getSfxDestination(ctx);
     const now = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
 
     const osc = ctx.createOscillator();
     osc.type = wave;
@@ -359,7 +813,7 @@ class AudioManager {
       const hGain = ctx.createGain();
       hGain.gain.setValueAtTime(vol * harmonic * 0.5, now);
       hGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-      hGain.connect(ctx.destination);
+      hGain.connect(dest);
 
       const hOsc = ctx.createOscillator();
       hOsc.type = 'triangle';
@@ -378,11 +832,12 @@ class AudioManager {
     vol: number,
     wave: OscillatorType
   ): void {
+    const dest = this.getSfxDestination(ctx);
     const now = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
 
     const osc = ctx.createOscillator();
     osc.type = wave;
@@ -400,13 +855,14 @@ class AudioManager {
     vol: number,
     wave: OscillatorType
   ): void {
+    const dest = this.getSfxDestination(ctx);
     const now = ctx.currentTime;
     notes.forEach((freq, i) => {
       const start = now + i * stepDur;
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(vol, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + stepDur * 1.6);
-      gain.connect(ctx.destination);
+      gain.connect(dest);
 
       const osc = ctx.createOscillator();
       osc.type = wave;
@@ -418,6 +874,7 @@ class AudioManager {
   }
 
   private playNoise(ctx: AudioContext, dur: number, vol: number, centerFreq = 900): void {
+    const dest = this.getSfxDestination(ctx);
     const sampleRate = ctx.sampleRate;
     const length = Math.floor(sampleRate * dur);
     const buffer = ctx.createBuffer(1, length, sampleRate);
@@ -438,7 +895,7 @@ class AudioManager {
 
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     source.start();
   }
 }

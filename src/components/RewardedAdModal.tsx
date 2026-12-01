@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { adManager, AdRewardKind } from '../game/adManager';
 import { audioManager } from '../game/audioManager';
+import { CoinIcon, HeartIcon, WrenchBadgeIcon } from './GameIcons';
 
 interface RewardedAdModalProps {
   open: boolean;
@@ -59,12 +60,12 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
   if (!open) return null;
 
   const rewardLabel =
-    rewardKind === 'extra_heart' ? '❤️ +1 EXTRA HEART & REVIVE' : '🪙 +15 BONUS COINS';
+    rewardKind === 'extra_heart' ? '+1 EXTRA HEART & REVIVE' : '+15 BONUS COINS';
 
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-[#02050d]/94 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#02050d]/94 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 safe-area-root cursor-default"
     >
       <div className="w-[440px] max-w-[95vw] rounded-[22px] border-2 border-[#ffd94d]/50 bg-[#0d162c] shadow-2xl flex flex-col overflow-hidden">
         {/* Top Header */}
@@ -98,14 +99,19 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
               <div className="font-ui text-sm font-bold text-white">
                 Connecting to Google AdMob...
               </div>
-              <div className="font-ui text-xs text-[#99b3ff]">
-                Fetching real video ad for {rewardLabel}
+              <div className="font-ui text-xs text-[#99b3ff] inline-flex items-center justify-center gap-1.5">
+                {rewardKind === 'extra_heart' ? (
+                  <HeartIcon className="w-3.5 h-3.5" />
+                ) : (
+                  <CoinIcon className="w-3.5 h-3.5" />
+                )}
+                <span>Fetching real video ad for {rewardLabel}</span>
               </div>
             </>
           ) : unavailable ? (
             <>
-              <div className="w-14 h-14 rounded-full border-2 border-[#ffd94d]/60 bg-[#241a08] flex items-center justify-center text-3xl">
-                🛠️
+              <div className="w-14 h-14 rounded-full border-2 border-[#ffd94d]/60 bg-[#241a08] flex items-center justify-center">
+                <WrenchBadgeIcon className="w-7 h-7" />
               </div>
               <div className="space-y-1">
                 <div className="font-ui text-base font-bold text-[#ffd94d]">

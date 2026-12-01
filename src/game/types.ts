@@ -170,6 +170,14 @@ export interface LevelProgressRecord {
   firstClearClaimed: boolean;
 }
 
+export interface StoryMissionProgressRecord {
+  stars: number;
+  bestTime: number;
+  bestScore: number;
+  gems: number;
+  completed: boolean;
+}
+
 export interface ShopUpgrades {
   extraHearts: number;
   swiftHopper: number;
@@ -304,6 +312,8 @@ export interface SaveData {
   sfx_volume: number;
   master_volume: number;
   ambient_volume: number;
+  music_enabled: boolean;
+  sfx_enabled: boolean;
   mute: boolean;
 
   // Video / Display
@@ -335,6 +345,11 @@ export interface SaveData {
   viewed_intro: boolean;
   continue_save: RunState | null;
   controls: Partial<Record<BindableAction, string>>;
+
+  // Story Mode (separate from Classic Mode)
+  story_unlocked_mission: number;
+  story_progress: Record<number, StoryMissionProgressRecord>;
+  story_intro_viewed: boolean;
 }
 
 export interface GlobalRunStats {

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { adManager } from '../game/adManager';
 import { audioManager } from '../game/audioManager';
 import { TOTAL_LEVELS } from '../game/constants';
 import { saveManager } from '../game/saveManager';
 import type { ScreenName } from '../game/types';
+import { ChronicleBookIcon, CoinIcon, GamepadIcon } from './GameIcons';
 import { RewardedAdModal } from './RewardedAdModal';
 
 interface TitleScreenProps {
@@ -22,6 +24,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     const sync = () => setSave({ ...saveManager.getData() });
     sync();
     const unsub = saveManager.subscribe(sync);
+    adManager.showNativeBanner();
     audioManager.startMusicFadeIn('menu');
     return unsub;
   }, []);
@@ -76,10 +79,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       speed: 55 + Math.random() * 45,
     }));
 
+    const laneDirs = [1, -1, -1, 1];
     const cars = Array.from({ length: 8 }, (_, i) => ({
       x: Math.random() * 1300,
       y: 485 + (i % 4) * 30,
-      dir: i % 2 === 0 ? 1 : -1,
+      dir: laneDirs[i % 4],
       speed: 140 + Math.random() * 130,
       imgIdx: i % carImgs.length,
     }));
@@ -213,7 +217,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         if (img && img.complete && img.naturalWidth > 0) {
           ctx.save();
           ctx.translate(car.x, car.y);
-          ctx.scale(car.dir > 0 ? -2.0 : 2.0, 2.0);
+          if (car.imgIdx === 3) {
+            // 4th lane taxi sprite faces downward in source asset; rotate -90° so its front faces right
+            ctx.rotate(car.dir > 0 ? -Math.PI / 2 : Math.PI / 2);
+            ctx.scale(2.0, 2.0);
+          } else {
+            ctx.scale(car.dir > 0 ? -2.0 : 2.0, 2.0);
+          }
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(img, -img.width / 2, -img.height / 2);
           ctx.restore();
@@ -236,10 +246,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       }
 
       if (!reduceMotion) {
-        frogT = (frogT + dt / 3.2) % 1;
+        frogT = (frogT + dt / 5.8) % 1;
       }
-      const frogX = 40 + frogT * 340;
-      const hopPhase = (frogT * 4) % 1;
+      // Move player across the path from the 1st tree group all the way to the 2nd trees (x = 760)
+      const frogX = 40 + frogT * 705;
+      const hopPhase = (frogT * 8) % 1;
       const frogY = 636 - Math.abs(Math.sin(hopPhase * Math.PI)) * 18;
       if (playerImg.complete && playerImg.naturalWidth > 0) {
         const frameRow = Math.floor(timeSec * 8) % 2;
@@ -247,7 +258,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         ctx.translate(frogX, frogY);
         ctx.scale(3.6, 3.6);
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(playerImg, 32, frameRow * 16, 16, 16, -8, -8, 16, 16);
+        ctx.drawImage(playerImg, 48, frameRow * 16, 16, 16, -8, -8, 16, 16);
         ctx.restore();
       }
 
@@ -282,13 +293,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           FROGGER
         </h1>
         <div className="mt-2 flex flex-wrap justify-center gap-1.5 sm:gap-2 font-ui text-[10px] sm:text-xs">
-          <span className="rounded-md bg-[#0d1426]/90 border border-[#ffd94d]/50 px-2.5 py-0.5 text-[#ffd94d]">
-            🪙 {save.coins} COINS
+          <span className="inline-flex items-center gap-1 rounded-md bg-[#0d1426]/90 border border-[#ffd94d]/50 px-2.5 py-0.5 text-[#ffd94d] tabular-nums">
+            <CoinIcon className="w-3.5 h-3.5" />
+            <span>{save.coins} COINS</span>
           </span>
-          <span className="rounded-md bg-[#0d1426]/90 border border-[#66ffbf]/50 px-2.5 py-0.5 text-[#66ffbf]">
+          <span className="rounded-md bg-[#0d1426]/90 border border-[#66ffbf]/50 px-2.5 py-0.5 text-[#66ffbf] tabular-nums">
             LV {save.unlocked_level}/{TOTAL_LEVELS}
           </span>
-          <span className="rounded-md bg-[#0d1426]/90 border border-[#4dd9ff]/50 px-2.5 py-0.5 text-[#4dd9ff]">
+          <span className="rounded-md bg-[#0d1426]/90 border border-[#4dd9ff]/50 px-2.5 py-0.5 text-[#4dd9ff] tabular-nums">
             BEST {save.best_score}
           </span>
         </div>
@@ -299,14 +311,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="flex flex-col items-center gap-1.5">
           {/* Primary Main Actions */}
           <MenuButton
-            label="🎮 CLASSIC MODE"
+            label="CLASSIC MODE"
+            icon={<GamepadIcon className="w-4 h-4" />}
             color="bg-[#4dff99] hover:bg-[#70ffad] border-[#8cffbf]"
             onClick={() => handleClick(onPlayNext)}
             heightClass="h-8.5 sm:h-9.5"
             textClass="text-xs sm:text-sm font-black"
           />
           <MenuButton
-            label="📖 STORY MODE: LOST KINGDOM"
+            label="STORY MODE: LOST KINGDOM"
+            icon={<ChronicleBookIcon className="w-4 h-4" />}
             color="bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 border-emerald-200 text-slate-950 font-black"
             onClick={() => handleClick(() => onNavigate('adventure_map'))}
             heightClass="h-9 sm:h-10"
@@ -411,6 +425,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
 interface MenuButtonProps {
   label: string;
+  icon?: React.ReactNode;
   color: string;
   onClick: () => void;
   heightClass?: string;
@@ -419,6 +434,7 @@ interface MenuButtonProps {
 
 const MenuButton: React.FC<MenuButtonProps> = ({
   label,
+  icon,
   color,
   onClick,
   heightClass = 'h-8 sm:h-9',
@@ -427,8 +443,9 @@ const MenuButton: React.FC<MenuButtonProps> = ({
   <button
     type="button"
     onClick={onClick}
-    className={`w-full ${heightClass} rounded-[12px] sm:rounded-[14px] border-2 font-ui ${textClass} font-bold text-[#0d141f] shadow-[0_3px_10px_rgba(0,0,0,0.3)] transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${color}`}
+    className={`w-full ${heightClass} rounded-[12px] sm:rounded-[14px] border-2 font-ui ${textClass} font-bold text-[#0d141f] shadow-[0_3px_10px_rgba(0,0,0,0.3)] transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] inline-flex items-center justify-center gap-2 cursor-pointer ${color}`}
   >
-    {label}
+    {icon}
+    <span>{label}</span>
   </button>
 );

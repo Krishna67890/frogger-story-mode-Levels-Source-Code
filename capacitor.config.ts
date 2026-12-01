@@ -5,8 +5,15 @@ const config: CapacitorConfig = {
   appName: 'Frogger',
   webDir: 'dist',
   server: {
-    androidScheme: 'https'
-  }
+    androidScheme: 'https',
+  },
+  plugins: {
+    SystemBars: {
+      insetsHandling: 'css',
+      style: 'DARK',
+      initialViewportFitValueHint: 'cover',
+    },
+  },
 };
 
 export default config;
